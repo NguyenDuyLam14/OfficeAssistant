@@ -239,7 +239,7 @@ function Dashboard() {
       {/* =========================
           WELCOME
           ========================= */}
-      <section className="mb-6 rounded-2xl bg-gradient-to-r from-blue-700 to-indigo-700 p-6 text-white shadow-lg">
+      <section className="mb-6 rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 p-6 text-white shadow-xl shadow-indigo-500/20">
         <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
           <div>
             <div className="mb-2 flex items-center gap-2">

@@ -1,16 +1,56 @@
+@import url("https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
 
-@keyframes toast-slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(110%);
+@theme {
+  --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
+
+  /* Toàn bộ "blue-*" đang dùng trong project sẽ thành indigo */
+  --color-blue-50: #eef2ff;
+  --color-blue-100: #e0e7ff;
+  --color-blue-200: #c7d2fe;
+  --color-blue-300: #a5b4fc;
+  --color-blue-400: #818cf8;
+  --color-blue-500: #6366f1;
+  --color-blue-600: #4f46e5;
+  --color-blue-700: #4338ca;
+  --color-blue-800: #3730a3;
+  --color-blue-900: #312e81;
+
+  /* Nền trang dịu hơn */
+  --color-slate-100: #f3f4fa;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background: #f3f4fa;
+    -webkit-font-smoothing: antialiased;
   }
-  to {
-    opacity: 1;
-    transform: translateX(0);
+
+  /* Hiệu ứng mượt cho mọi nút và ô nhập */
+  button, a, input, select, textarea {
+    transition: background-color .15s, border-color .15s,
+                box-shadow .15s, color .15s, transform .15s;
+  }
+  button:not(:disabled):active { transform: scale(.98); }
+
+  /* Thanh cuộn gọn */
+  * { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+
+  /* Bo góc + bóng nhẹ cho thẻ trắng trong nội dung chính */
+  main .rounded-2xl.bg-white {
+    box-shadow: 0 1px 2px rgb(15 23 42 / .04), 0 4px 16px rgb(79 70 229 / .05);
   }
 }
 
-.toast-slide-in {
-  animation: toast-slide-in 0.35s ease-out;
+@keyframes toast-slide-in {
+  from { opacity: 0; transform: translateX(110%); }
+  to   { opacity: 1; transform: translateX(0); }
 }
+.toast-slide-in { animation: toast-slide-in 0.35s ease-out; }
+
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+main { animation: fade-up .3s ease-out; }

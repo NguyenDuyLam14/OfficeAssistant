@@ -25,13 +25,13 @@ function Sidebar({ sidebarOpen }: SidebarProps) {
   const isAdmin = getCurrentUser()?.role === "Admin";
   return (
     <aside
-      className={`fixed left-0 top-0 z-40 h-screen bg-slate-900 text-white transition-all duration-300 ${
+      className={`fixed left-0 top-0 z-40 h-screen bg-gradient-to-b from-slate-900 via-slate-900 to-indigo-950 text-white shadow-xl transition-all duration-300 ${
         sidebarOpen ? "w-64" : "w-20"
       }`}
     >
       {/* Logo và tên hệ thống */}
       <div className="flex h-16 items-center border-b border-slate-700 px-4">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 shadow-lg shadow-indigo-500/30">
           <Sparkles size={22} />
         </div>
 
@@ -168,10 +168,10 @@ function SidebarItem({ to, icon, label, collapsed = false }: SidebarItemProps) {
       to={to}
       title={collapsed ? label : undefined}
       className={({ isActive }) =>
-        `mb-1 flex w-full items-center rounded-xl px-3 py-2.5 text-sm transition ${
+        `mb-1 flex w-full items-center rounded-xl px-3 py-2.5 text-sm font-medium transition ${
           isActive
-            ? "bg-blue-600 text-white"
-            : "text-slate-300 hover:bg-slate-800 hover:text-white"
+            ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-600/30"
+            : "text-slate-400 hover:bg-white/5 hover:text-white"
         } ${collapsed ? "justify-center" : "gap-3"}`
       }
     >

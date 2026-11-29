@@ -145,7 +145,7 @@ function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-6 shadow-sm">
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200/70 bg-white/80 px-6 backdrop-blur-md">
       {/* =====================================================
           LEFT
       ===================================================== */}
@@ -204,7 +204,7 @@ function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
             className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-slate-50"
           >
             {/* Avatar */}
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-100 font-semibold text-blue-700">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 font-semibold text-white shadow">
               {initials}
             </div>
 
