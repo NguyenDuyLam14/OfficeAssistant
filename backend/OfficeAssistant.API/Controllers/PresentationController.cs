@@ -80,6 +80,13 @@ public sealed class PresentationController : ControllerBase
                 retryAfterUtc = ex.RetryAfterUtc
             });
         }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("không phản hồi"))
+        {
+            return StatusCode(504, new
+            {
+                message = "AI không phản hồi. Vui lòng kiểm tra mạng và thử lại."
+            });
+        }
         catch (Exception ex) when (
             !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {

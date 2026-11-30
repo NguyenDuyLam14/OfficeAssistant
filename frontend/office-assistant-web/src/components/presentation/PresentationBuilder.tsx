@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Check, LoaderCircle } from "lucide-react";
+import { useRef, useState } from "react";
+import { Check, CheckCircle2, LoaderCircle } from "lucide-react";
 
 import { getApiMessage } from "../../services/emailService";
 import {
@@ -9,10 +9,13 @@ import {
 import type { SlideOutline } from "../../services/presentationService";
 import { PPT_THEMES } from "../../services/pptThemes";
 
+export type BuilderStatus = "idle" | "loading" | "outline";
+
 type Props = {
   title: string;
   documentId?: number;
   content?: string;
+  onStatusChange?: (status: BuilderStatus) => void;
 };
 
 const inputClass =
@@ -22,6 +25,7 @@ export default function PresentationBuilder({
   title,
   documentId,
   content,
+  onStatusChange,
 }: Props) {
   const [themeId, setThemeId] = useState(PPT_THEMES[0].id);
   const [slideCount, setSlideCount] = useState(6);
@@ -33,21 +37,42 @@ export default function PresentationBuilder({
 
   const theme = PPT_THEMES.find((t) => t.id === themeId) ?? PPT_THEMES[0];
 
+  const [success, setSuccess] = useState("");
+  const outlineRef = useRef<HTMLDivElement | null>(null);
+
   const handleGenerate = async () => {
     setLoading(true);
     setError("");
+    setSuccess("");
+    onStatusChange?.("loading");
+
     try {
-      setOutline(
-        await requestOutline({
-          documentId,
-          title,
-          content,
-          slideCount,
-          audience,
-        }),
+      const result = await requestOutline({
+        documentId,
+        title,
+        content,
+        slideCount,
+        audience,
+      });
+
+      setOutline(result);
+      onStatusChange?.("outline");
+      setSuccess(
+        `Đã tạo dàn ý ${result.slides.length} slide. Hãy kiểm tra, chỉnh sửa rồi bấm "Tải file .pptx".`,
+      );
+
+      // Cuộn tới dàn ý vừa tạo.
+      setTimeout(
+        () =>
+          outlineRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          }),
+        150,
       );
     } catch (err) {
       setError(getApiMessage(err, "Không thể tạo dàn ý."));
+      onStatusChange?.(outline ? "outline" : "idle");
     } finally {
       setLoading(false);
     }
@@ -69,9 +94,12 @@ export default function PresentationBuilder({
   const handleDownload = async () => {
     if (!outline) return;
     setExporting(true);
+    setError("");
+    setSuccess("");
     try {
       const safe = title.replace(/[\\/:*?"<>|]/g, "_");
       await downloadPptx(outline, `${safe}.pptx`, theme);
+      setSuccess(`Đã tạo file "${safe}.pptx". Kiểm tra thư mục Tải xuống.`);
     } catch {
       setError("Không thể tạo file PowerPoint.");
     } finally {
@@ -82,8 +110,32 @@ export default function PresentationBuilder({
   return (
     <div>
       {error && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
           {error}
+        </div>
+      )}
+
+      {loading && (
+        <div
+          role="status"
+          className="mb-4 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-700"
+        >
+          <LoaderCircle size={18} className="animate-spin" />
+          AI đang đọc nội dung và lập dàn ý, có thể mất 10–30 giây. Vui lòng
+          không đóng trang.
+        </div>
+      )}
+
+      {success && !loading && (
+        <div
+          role="status"
+          className="mb-4 flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700"
+        >
+          <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
+          {success}
         </div>
       )}
 
@@ -209,12 +261,16 @@ export default function PresentationBuilder({
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
         >
           {loading && <LoaderCircle size={16} className="animate-spin" />}
-          {outline ? "Tạo lại dàn ý" : "Tạo dàn ý bằng AI"}
+          {loading
+            ? "Đang tạo dàn ý..."
+            : outline
+              ? "Tạo lại dàn ý"
+              : "✨ Tạo dàn ý bằng AI"}
         </button>
       </div>
 
       {outline && (
-        <div className="mt-5 space-y-4">
+        <div ref={outlineRef} className="mt-5 scroll-mt-40 space-y-4">
           <p className="text-xs text-slate-500">
             Kiểm tra và chỉnh sửa dàn ý trước khi tải. Mỗi dòng là một gạch đầu
             dòng. Đổi mẫu ở trên không cần tạo lại dàn ý.

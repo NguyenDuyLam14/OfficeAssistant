@@ -32,7 +32,7 @@ public sealed partial class GeminiService : IAIService
         _http.BaseAddress ??= new Uri(
             "https://generativelanguage.googleapis.com/");
 
-        _http.Timeout = TimeSpan.FromMinutes(2);
+        _http.Timeout = TimeSpan.FromSeconds(60);
 
         // Đặt trong User Secrets: dotnet user-secrets set "Gemini:ApiKey" "..."
         _apiKey = configuration["Gemini:ApiKey"];
@@ -101,60 +101,82 @@ public sealed partial class GeminiService : IAIService
             // Gửi key qua header, không đặt trong URL (tránh lộ key vào log).
             request.Headers.Add("x-goog-api-key", _apiKey);
 
-            using var response = await _http.SendAsync(
-                request, cancellationToken);
+            HttpResponseMessage response;
 
-            if (response.IsSuccessStatusCode)
+            try
             {
-                return await ReadTextAsync(response, cancellationToken);
+                response = await _http.SendAsync(request, cancellationToken);
             }
-
-            var error = await response.Content
-                .ReadAsStringAsync(cancellationToken);
-
-            var status = (int)response.StatusCode;
-
-            // ---------- 429: vượt giới hạn ----------
-            if (status == 429)
+            catch (Exception ex) when (
+                !cancellationToken.IsCancellationRequested &&
+                (ex is TaskCanceledException or HttpRequestException))
             {
-                // Hết quota theo ngày: dừng hẳn đến khi reset.
-                if (error.Contains("PerDay", StringComparison.OrdinalIgnoreCase))
-                {
-                    var until = _limiter.BlockUntilNextQuotaDay();
-
-                    throw new GeminiQuotaException(
-                        "Đã hết quota Gemini trong ngày.", until);
-                }
-
-                var delay = GetRetryDelay(response, error)
-                    ?? TimeSpan.FromSeconds(30 * attempt);
-
+                // Timeout hoặc kết nối cũ bị đứt: thử lại với kết nối mới.
                 if (attempt >= MaxAttempts)
                 {
-                    _limiter.Block(delay < TimeSpan.FromMinutes(5)
-                        ? TimeSpan.FromMinutes(5)
-                        : delay);
-
-                    throw new GeminiQuotaException(
-                        "Gemini trả về 429 nhiều lần liên tiếp.",
-                        DateTime.UtcNow + delay);
+                    throw new InvalidOperationException(
+                        "Gemini không phản hồi (timeout hoặc mất kết nối).", ex);
                 }
 
-                await Task.Delay(delay, cancellationToken);
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt), cancellationToken);
                 continue;
             }
 
-            // ---------- 500/503: lỗi tạm thời phía Google ----------
-            if ((status == 500 || status == 503) && attempt < MaxAttempts)
+            using (response)
             {
-                await Task.Delay(
-                    TimeSpan.FromSeconds(8 * attempt), cancellationToken);
-                continue;
-            }
 
-            throw new InvalidOperationException(
-                $"Gemini trả về HTTP {status}: " +
-                (error.Length > 500 ? error[..500] : error));
+                if (response.IsSuccessStatusCode)
+                {
+                    return await ReadTextAsync(response, cancellationToken);
+                }
+
+                var error = await response.Content
+                    .ReadAsStringAsync(cancellationToken);
+
+                var status = (int)response.StatusCode;
+
+                // ---------- 429: vượt giới hạn ----------
+                if (status == 429)
+                {
+                    // Hết quota theo ngày: dừng hẳn đến khi reset.
+                    if (error.Contains("PerDay", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var until = _limiter.BlockUntilNextQuotaDay();
+
+                        throw new GeminiQuotaException(
+                            "Đã hết quota Gemini trong ngày.", until);
+                    }
+
+                    var delay = GetRetryDelay(response, error)
+                        ?? TimeSpan.FromSeconds(30 * attempt);
+
+                    if (attempt >= MaxAttempts)
+                    {
+                        _limiter.Block(delay < TimeSpan.FromMinutes(5)
+                            ? TimeSpan.FromMinutes(5)
+                            : delay);
+
+                        throw new GeminiQuotaException(
+                            "Gemini trả về 429 nhiều lần liên tiếp.",
+                            DateTime.UtcNow + delay);
+                    }
+
+                    await Task.Delay(delay, cancellationToken);
+                    continue;
+                }
+
+                // ---------- 500/503: lỗi tạm thời phía Google ----------
+                if ((status == 500 || status == 503) && attempt < MaxAttempts)
+                {
+                    await Task.Delay(
+                        TimeSpan.FromSeconds(8 * attempt), cancellationToken);
+                    continue;
+                }
+
+                throw new InvalidOperationException(
+                    $"Gemini trả về HTTP {status}: " +
+                    (error.Length > 500 ? error[..500] : error));
+            }
         }
     }
 
