@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 
 import {
+  Check,
+  ChevronDown,
+  Copy,
+  Download,
   FileText,
-  Plus,
-  Search,
+  FileType2,
+  LoaderCircle,
   Pencil,
+  Plus,
+  Presentation,
+  RotateCcw,
+  Search,
+  Sparkles,
   Trash2,
   X,
-  Sparkles,
-  Download,
-  Presentation,
 } from "lucide-react";
 
 import SummaryModal from "../components/common/SummaryModal";
@@ -30,29 +37,20 @@ import axios from "axios";
 import { useNavigate } from "react-router-dom";
 
 // =========================================================
-// DỮ LIỆU API AI
+// KIỂU DỮ LIỆU
 // =========================================================
 
-// Dữ liệu gửi từ React lên API AI.
 interface GenerateDocumentRequest {
   documentType: string;
   documentTemplateId: number;
   userPrompt: string;
 }
 
-// Dữ liệu API AI trả về cho React.
 interface GenerateDocumentResponse {
   message: string;
   content: string;
 }
 
-// =========================================================
-// DỮ LIỆU MẪU VĂN BẢN
-// =========================================================
-
-// Đại diện cho một mẫu văn bản lấy từ API.
-// Dữ liệu này tương ứng với bảng DocumentTemplates
-// trong SQL Server.
 type DocumentTemplate = {
   documentTemplateId: number;
   templateName: string;
@@ -95,6 +93,18 @@ const documentTypes = [
   "Quyết định",
   "Khác",
 ];
+
+// Mỗi loại văn bản một màu để nhìn là nhận ra ngay trong danh sách.
+const TYPE_STYLES: Record<string, { badge: string; dot: string }> = {
+  "Thông báo": { badge: "bg-amber-50 text-amber-700", dot: "bg-amber-500" },
+  "Công văn": { badge: "bg-sky-50 text-sky-700", dot: "bg-sky-500" },
+  "Báo cáo": { badge: "bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
+  "Biên bản": { badge: "bg-violet-50 text-violet-700", dot: "bg-violet-500" },
+  "Quyết định": { badge: "bg-rose-50 text-rose-700", dot: "bg-rose-500" },
+  Khác: { badge: "bg-slate-100 text-slate-600", dot: "bg-slate-400" },
+};
+
+const getTypeStyle = (type: string) => TYPE_STYLES[type] ?? TYPE_STYLES["Khác"];
 
 // Gợi ý nội dung cần nêu và ví dụ mẫu cho từng loại văn bản.
 const PROMPT_GUIDES: Record<string, { hints: string[]; example: string }> = {
@@ -178,11 +188,78 @@ const PROMPT_GUIDES: Record<string, { hints: string[]; example: string }> = {
   },
 };
 
-// Huy hiệu số bước.
-function StepBadge({ n }: { n: number }) {
+const inputClass =
+  "w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100";
+
+// =========================================================
+// COMPONENT PHỤ
+// =========================================================
+
+// Một bước trong quy trình soạn thảo: số bước + đường nối dọc.
+// Đây là quy trình tuần tự thật nên đánh số là phù hợp.
+function Step({
+  n,
+  title,
+  hint,
+  last = false,
+  right,
+  children,
+}: {
+  n: number;
+  title: string;
+  hint?: ReactNode;
+  last?: boolean;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
-      {n}
+    <div className="relative flex gap-4">
+      <div className="flex flex-col items-center">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-bold text-white">
+          {n}
+        </span>
+        {!last && <span className="mt-1 w-px flex-1 bg-slate-200" />}
+      </div>
+
+      <div className={`min-w-0 flex-1 ${last ? "" : "pb-7"}`}>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+            {hint && <p className="mt-0.5 text-xs text-slate-500">{hint}</p>}
+          </div>
+          {right}
+        </div>
+
+        <div className="mt-3">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+// Thu gọn / mở rộng mượt, không cần biết trước chiều cao nội dung.
+function Collapse({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={`grid transition-[grid-template-rows] duration-300 ease-out motion-reduce:transition-none ${
+        open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+      }`}
+    >
+      <div className="overflow-hidden" aria-hidden={!open} inert={!open}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function TypeBadge({ type }: { type: string }) {
+  const style = getTypeStyle(type);
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${style.badge}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+      {type}
     </span>
   );
 }
@@ -194,127 +271,75 @@ function Documents() {
 
   const navigate = useNavigate();
 
-  // Danh sách văn bản.
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
-
-  // Danh sách mẫu văn bản lấy từ SQL Server.
   const [templates, setTemplates] = useState<DocumentTemplate[]>([]);
-
-  // Trạng thái tải danh sách mẫu.
   const [templatesLoading, setTemplatesLoading] = useState(true);
-
-  // Trạng thái tải danh sách.
   const [loading, setLoading] = useState(true);
-
-  // Thông báo lỗi.
   const [error, setError] = useState("");
 
-  // Từ khóa tìm kiếm.
   const [searchText, setSearchText] = useState("");
-
-  // Loại văn bản đang lọc.
   const [filterType, setFilterType] = useState("");
 
-  // Điều khiển modal.
   const [modalOpen, setModalOpen] = useState(false);
-
-  // ID văn bản đang chỉnh sửa.
-  // null = đang tạo mới.
   const [editingId, setEditingId] = useState<number | null>(null);
-
-  // Trạng thái lưu dữ liệu.
   const [saving, setSaving] = useState(false);
 
-  // Dữ liệu form.
   const [form, setForm] = useState<DocumentForm>({
     title: "",
     documentType: "Thông báo",
     content: "",
   });
 
-  // Hộp thoại tóm tắt ý chính.
   const [summaryTarget, setSummaryTarget] = useState<{
     title: string;
     load: () => Promise<SummaryResult>;
     ask?: (question: string) => Promise<AnswerResult>;
   } | null>(null);
 
-  // =========================================================
-  // STATE CHO CHỨC NĂNG SOẠN THẢO BẰNG AI
-  // =========================================================
+  // ---------- Soạn thảo bằng AI ----------
 
-  // Loại văn bản mà người dùng muốn AI soạn.
   const [aiDocumentType, setAiDocumentType] = useState("Thông báo");
-
-  // ID mẫu văn bản mà người dùng muốn sử dụng.
-  // null = chưa chọn mẫu.
   const [aiTemplateId, setAiTemplateId] = useState<number | null>(null);
-
-  // Yêu cầu cụ thể gửi cho AI.
   const [aiPrompt, setAiPrompt] = useState("");
-
-  // Nội dung văn bản do AI tạo ra.
   const [aiContent, setAiContent] = useState("");
-
-  // Trạng thái đang gọi API AI.
   const [isGeneratingAI, setIsGeneratingAI] = useState(false);
-
-  // Lỗi riêng của chức năng AI.
   const [aiError, setAiError] = useState("");
 
-  // =========================================================
-  // STATE CHO CHỨC NĂNG AI SOẠN VÀ XUẤT WORD
-  // =========================================================
-
-  // Trạng thái đang gọi API tạo file Word.
   const [isGeneratingWord, setIsGeneratingWord] = useState(false);
   const [isFilling, setIsFilling] = useState(false);
-
-  // Lỗi riêng của chức năng xuất Word.
   const [wordError, setWordError] = useState("");
 
-  // Danh sách trường của mẫu đang chọn.
   const [templateFields, setTemplateFields] = useState<TemplateFieldInfo[]>([]);
-
-  // Giá trị người dùng nhập: key = "[F001]", value = nội dung.
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
-
-  // Đang tải danh sách trường.
   const [fieldsLoading, setFieldsLoading] = useState(false);
 
-  // Chỉ giữ những trường người dùng thực sự đã nhập.
+  // Bước 2 có thể thu gọn / mở rộng.
+  const [fieldsOpen, setFieldsOpen] = useState(true);
+
   const filledFieldValues = Object.fromEntries(
     Object.entries(fieldValues).filter(([, value]) => value.trim()),
   );
 
-  // Có nhập ít nhất một trường hay không.
-  const hasFieldValues = Object.keys(filledFieldValues).length > 0;
+  const filledCount = Object.keys(filledFieldValues).length;
+  const hasFieldValues = filledCount > 0;
 
-  // Xóa danh sách trường và giá trị đã nhập.
   const clearTemplateFields = () => {
     setTemplateFields([]);
     setFieldValues({});
   };
 
-  // Hiển thị "Đã sao chép" trong 2 giây.
   const [copied, setCopied] = useState(false);
 
-  // ---------- 2.2 BIẾN + HÀM MỚI ----------
-
-  // Gợi ý theo loại văn bản đang chọn.
   const guide = PROMPT_GUIDES[aiDocumentType] ?? PROMPT_GUIDES["Khác"];
 
-  // Mẫu đang chọn (để lấy tên mẫu).
   const selectedTemplate = templates.find(
     (template) => template.documentTemplateId === aiTemplateId,
   );
 
-  // Điều kiện bật nút.
   const hasPrompt = aiPrompt.trim().length > 0;
   const canGenerateText = aiTemplateId !== null && hasPrompt;
   const canExportWord = aiTemplateId !== null && (hasPrompt || hasFieldValues);
 
-  // Lý do nút bị khóa (hiển thị cho người dùng hiểu).
   const textHelp =
     aiTemplateId === null
       ? "Chọn mẫu văn bản ở bước 1 để tiếp tục."
@@ -331,14 +356,12 @@ function Documents() {
 
   const isBusy = isGeneratingAI || isGeneratingWord || isFilling;
 
-  // Chèn một dòng gợi ý vào ô yêu cầu: "Thời gian: ".
   const appendHint = (hint: string) => {
     setAiPrompt((current) => {
       const prefix = current.trim() ? current.replace(/\s+$/, "") + "\n" : "";
       return `${prefix}${hint}: `;
     });
 
-    // Đưa con trỏ về ô nhập sau khi chèn.
     setTimeout(() => {
       const element = document.getElementById(
         "ai-prompt",
@@ -351,7 +374,6 @@ function Documents() {
     }, 0);
   };
 
-  // Xóa yêu cầu, các trường đã nhập và kết quả.
   const handleResetAI = () => {
     setAiPrompt("");
     setAiContent("");
@@ -360,7 +382,6 @@ function Documents() {
     setFieldValues({});
   };
 
-  // Sao chép nội dung AI tạo ra.
   const handleCopyAI = async () => {
     try {
       await navigator.clipboard.writeText(aiContent);
@@ -371,7 +392,6 @@ function Documents() {
     }
   };
 
-  // Lưu nội dung AI vào danh sách văn bản (mở modal tạo văn bản có sẵn nội dung).
   const handleSaveAiContent = () => {
     setEditingId(null);
 
@@ -385,7 +405,7 @@ function Documents() {
     setModalOpen(true);
   };
 
-  // Khi người dùng chọn mẫu: lưu ID rồi tải các trường của mẫu.
+  // Chọn mẫu: lưu ID, tải các trường của mẫu và mở Bước 2.
   const handleSelectTemplate = async (value: string) => {
     const id = value ? Number(value) : null;
 
@@ -393,6 +413,8 @@ function Documents() {
     clearTemplateFields();
 
     if (id === null) return;
+
+    setFieldsOpen(true);
 
     try {
       setFieldsLoading(true);
@@ -404,30 +426,11 @@ function Documents() {
       setTemplateFields(response.data);
     } catch (error) {
       console.error("Không thể tải các trường của mẫu:", error);
-      // Không chặn người dùng: vẫn có thể để AI tự điền hết.
     } finally {
       setFieldsLoading(false);
     }
   };
 
-  /**
-   * Gọi API backend để AI sinh nội dung văn bản.
-   *
-   * Frontend không gọi AI trực tiếp.
-   * Frontend chỉ gọi ASP.NET Core API.
-   *
-   * Luồng:
-   *
-   * React
-   *   ↓
-   * ASP.NET Core API
-   *   ↓
-   * AI API
-   *   ↓
-   * ASP.NET Core
-   *   ↓
-   * React
-   */
   // Tạo nội dung dạng văn bản để xem trước và chỉnh sửa.
   const handleGenerateAI = async () => {
     if (aiTemplateId === null) {
@@ -460,7 +463,6 @@ function Documents() {
 
       if (axios.isAxiosError(error)) {
         const message = error.response?.data?.message;
-
         setAiError(message ?? "Không thể kết nối tới dịch vụ AI.");
       } else if (error instanceof Error) {
         setAiError(error.message);
@@ -472,28 +474,7 @@ function Documents() {
     }
   };
 
-  // =========================================================
-  // AI SOẠN NỘI DUNG + XUẤT FILE WORD
-  // =========================================================
-
-  /**
-   * Gọi backend để:
-   *
-   * React
-   *   ↓
-   * ASP.NET Core
-   *   ↓
-   * AI
-   *   ↓
-   * Lấy placeholder từ template
-   *   ↓
-   * OpenXML thay nội dung
-   *   ↓
-   * Trả file .docx
-   *
-   * Frontend nhận file dạng Blob
-   * và tự động tải xuống máy.
-   */
+  // AI điền các trường còn trống, giữ nguyên phần người dùng đã nhập.
   const handleFillFields = async () => {
     if (aiTemplateId === null) {
       setWordError("Vui lòng chọn mẫu văn bản.");
@@ -515,12 +496,10 @@ function Documents() {
           documentTemplateId: aiTemplateId,
           documentType: aiDocumentType,
           userPrompt: aiPrompt.trim(),
-          // Giữ lại những gì người dùng đã tự nhập.
           fieldValues: filledFieldValues,
         },
       );
 
-      // Đổ kết quả vào các ô để người dùng sửa.
       setFieldValues((current) => ({ ...current, ...response.data.values }));
     } catch (error) {
       console.error("Lỗi AI điền trường:", error);
@@ -535,13 +514,13 @@ function Documents() {
     }
   };
 
+  // AI soạn nội dung, điền vào mẫu .docx và tải file về.
   const handleGenerateAIWord = async () => {
     if (aiTemplateId === null) {
       setWordError("Vui lòng chọn mẫu văn bản trước khi xuất Word.");
       return;
     }
 
-    // Khớp với backend: chấp nhận khi có yêu cầu HOẶC có ít nhất một trường.
     if (!aiPrompt.trim() && !hasFieldValues) {
       setWordError("Vui lòng nhập yêu cầu hoặc điền ít nhất một trường.");
       return;
@@ -560,9 +539,7 @@ function Documents() {
           userPrompt: aiPrompt.trim(),
           fieldValues: filledFieldValues,
         },
-        {
-          responseType: "blob",
-        },
+        { responseType: "blob" },
       );
 
       const blob = new Blob([response.data], {
@@ -613,37 +590,18 @@ function Documents() {
   };
 
   // =========================================================
-  // LẤY DANH SÁCH MẪU VĂN BẢN
+  // TẢI DỮ LIỆU
   // =========================================================
 
-  /**
-   * Lấy danh sách mẫu văn bản từ backend.
-   *
-   * Backend:
-   * GET /api/DocumentTemplates
-   *
-   * API này lấy dữ liệu từ bảng DocumentTemplates
-   * trong SQL Server.
-   */
   const loadTemplates = useCallback(async () => {
     try {
-      // Hiển thị trạng thái đang tải.
       setTemplatesLoading(true);
 
-      // Gọi API backend.
       const response = await api.get<DocumentTemplate[]>("/DocumentTemplates");
 
-      // Chỉ lấy các template đang hoạt động.
-      const activeTemplates = response.data.filter(
-        (template) => template.isActive,
-      );
-
-      // Lưu danh sách template.
-      setTemplates(activeTemplates);
+      setTemplates(response.data.filter((template) => template.isActive));
     } catch (error) {
       console.error("Không thể tải danh sách mẫu văn bản:", error);
-
-      // Không làm hỏng toàn bộ trang nếu API template lỗi.
       setTemplates([]);
     } finally {
       setTemplatesLoading(false);
@@ -660,23 +618,12 @@ function Documents() {
       setError("");
     } catch (error) {
       console.error("Không thể tải danh sách văn bản:", error);
-
       setError("Không thể tải danh sách văn bản.");
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // =========================================================
-  // TẢI DỮ LIỆU KHI MỞ TRANG
-  // =========================================================
-
-  /*
-   * useEffect chỉ có nhiệm vụ gọi API khi trang được mở.
-   *
-   * Hàm loadDocuments đã được useCallback nên có thể đưa
-   * vào dependency một cách an toàn.
-   */
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     void loadDocuments();
@@ -685,120 +632,83 @@ function Documents() {
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // =========================================================
-  // LỌC VĂN BẢN
+  // LỌC
   // =========================================================
 
   const filteredDocuments = useMemo(() => {
     const keyword = searchText.trim().toLowerCase();
 
-    return documents.filter((document) => {
-      const matchesSearch = document.title.toLowerCase().includes(keyword);
-
-      const matchesType = !filterType || document.documentType === filterType;
+    return documents.filter((item) => {
+      const matchesSearch = item.title.toLowerCase().includes(keyword);
+      const matchesType = !filterType || item.documentType === filterType;
 
       return matchesSearch && matchesType;
     });
   }, [documents, searchText, filterType]);
 
-  // =========================================================
-  // LỌC MẪU VĂN BẢN THEO LOẠI VĂN BẢN
-  // =========================================================
+  // Số lượng theo từng loại để hiện trên chip lọc.
+  const typeCounts = useMemo(() => {
+    const map: Record<string, number> = {};
 
-  /**
-   * Chỉ hiển thị những mẫu đang hoạt động
-   * và phù hợp với loại văn bản đang được chọn.
-   *
-   * Ví dụ:
-   * - Chọn "Thông báo" → chỉ hiện template "Thông báo".
-   * - Chọn "Công văn" → chỉ hiện template "Công văn".
-   *
-   * Riêng "Khác":
-   * - Hiển thị các mẫu không thuộc những loại
-   *   được định nghĩa trong danh sách documentTypes.
-   */
+    for (const item of documents) {
+      map[item.documentType] = (map[item.documentType] ?? 0) + 1;
+    }
+
+    return map;
+  }, [documents]);
+
   const filteredTemplates = useMemo(() => {
     return templates.filter((template) => {
-      // Nếu người dùng chọn "Khác",
-      // lấy các template không thuộc 5 loại chính.
       if (aiDocumentType === "Khác") {
         return !documentTypes
           .filter((type) => type !== "Khác")
           .includes(template.documentType);
       }
 
-      // Với các loại thông thường,
-      // chỉ lấy template cùng loại.
       return template.documentType === aiDocumentType;
     });
   }, [templates, aiDocumentType]);
 
   // =========================================================
-  // MỞ MODAL TẠO VĂN BẢN
+  // MODAL TẠO / SỬA
   // =========================================================
 
   const handleCreate = () => {
     setEditingId(null);
+    setForm({ title: "", documentType: "Thông báo", content: "" });
+    setError("");
+    setModalOpen(true);
+  };
+
+  const handleEdit = (item: DocumentItem) => {
+    setEditingId(item.documentId);
 
     setForm({
-      title: "",
-      documentType: "Thông báo",
-      content: "",
+      title: item.title,
+      documentType: item.documentType,
+      content: item.content || "",
     });
 
     setError("");
     setModalOpen(true);
   };
-
-  // =========================================================
-  // MỞ MODAL CHỈNH SỬA
-  // =========================================================
-
-  const handleEdit = (document: DocumentItem) => {
-    setEditingId(document.documentId);
-
-    setForm({
-      title: document.title,
-      documentType: document.documentType,
-      content: document.content || "",
-    });
-
-    setError("");
-    setModalOpen(true);
-  };
-
-  // =========================================================
-  // ĐÓNG MODAL
-  // =========================================================
 
   const handleCloseModal = () => {
-    if (saving) {
-      return;
-    }
+    if (saving) return;
 
     setModalOpen(false);
     setEditingId(null);
-
-    setForm({
-      title: "",
-      documentType: "Thông báo",
-      content: "",
-    });
+    setForm({ title: "", documentType: "Thông báo", content: "" });
   };
-
-  // =========================================================
-  // LƯU VĂN BẢN
-  // =========================================================
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    // Kiểm tra tiêu đề.
     if (!form.title.trim()) {
       setError("Vui lòng nhập tiêu đề văn bản.");
       return;
     }
 
-    // Kiểm tra loại văn bản.
     if (!form.documentType.trim()) {
       setError("Vui lòng chọn loại văn bản.");
       return;
@@ -808,7 +718,6 @@ function Documents() {
       setSaving(true);
       setError("");
 
-      // Dữ liệu gửi lên API.
       const requestData = {
         title: form.title.trim(),
         documentType: form.documentType.trim(),
@@ -816,69 +725,38 @@ function Documents() {
         documentTemplateId: null,
       };
 
-      // =====================================================
-      // TẠO MỚI
-      // =====================================================
-
       if (editingId === null) {
         await api.post("/documents", requestData);
-      }
-
-      // =====================================================
-      // CẬP NHẬT
-      // =====================================================
-      else {
+      } else {
         await api.put(`/documents/${editingId}`, requestData);
       }
 
-      // Đóng modal.
       setModalOpen(false);
-
-      // Reset trạng thái chỉnh sửa.
       setEditingId(null);
+      setForm({ title: "", documentType: "Thông báo", content: "" });
 
-      // Reset form.
-      setForm({
-        title: "",
-        documentType: "Thông báo",
-        content: "",
-      });
-
-      // Tải lại danh sách sau khi lưu.
       await loadDocuments();
     } catch (error) {
       console.error("Không thể lưu văn bản:", error);
-
       setError("Không thể lưu văn bản. Vui lòng thử lại.");
     } finally {
       setSaving(false);
     }
   };
 
-  // =========================================================
-  // XÓA VĂN BẢN
-  // =========================================================
-
-  const handleDelete = async (document: DocumentItem) => {
+  const handleDelete = async (item: DocumentItem) => {
     const confirmed = window.confirm(
-      `Bạn có chắc muốn xóa văn bản "${document.title}" không?`,
+      `Bạn có chắc muốn xóa văn bản "${item.title}" không?`,
     );
 
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
 
     try {
       setError("");
-
-      // Gọi API xóa.
-      await api.delete(`/documents/${document.documentId}`);
-
-      // Tải lại danh sách.
+      await api.delete(`/documents/${item.documentId}`);
       await loadDocuments();
     } catch (error) {
       console.error("Không thể xóa văn bản:", error);
-
       setError("Không thể xóa văn bản. Vui lòng thử lại.");
     }
   };
@@ -908,19 +786,23 @@ function Documents() {
     }
   };
 
-  // =========================================================
-  // ĐỊNH DẠNG NGÀY
-  // =========================================================
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-
-    return date.toLocaleDateString("vi-VN", {
+  const formatDate = (dateString: string) =>
+    new Date(dateString).toLocaleDateString("vi-VN", {
       day: "2-digit",
       month: "2-digit",
       year: "numeric",
     });
+
+  // Dòng xem trước nội dung dưới tiêu đề.
+  const preview = (content: string | null) => {
+    const text = (content ?? "").replace(/\s+/g, " ").trim();
+    if (!text) return "Chưa có nội dung văn bản";
+    return text.length > 90 ? text.slice(0, 90) + "…" : text;
   };
+
+  const aiWordCount = aiContent.trim()
+    ? aiContent.trim().split(/\s+/).length
+    : 0;
 
   // =========================================================
   // GIAO DIỆN
@@ -928,69 +810,63 @@ function Documents() {
 
   return (
     <main className="p-6">
-      {/* =====================================================
-          HEADER
-          ===================================================== */}
-
+      {/* ===================== TIÊU ĐỀ ===================== */}
       <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-center">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
-              <FileText size={23} />
-            </div>
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
+            <FileText size={23} />
+          </div>
 
-            <div>
-              <h1 className="text-2xl font-bold text-slate-800">
-                Quản lý văn bản
-              </h1>
-
-              <p className="mt-1 text-sm text-slate-500">
-                Quản lý và hỗ trợ soạn thảo văn bản bằng AI.
-              </p>
-            </div>
+          <div>
+            <h1 className="text-2xl font-bold text-slate-800">
+              Quản lý văn bản
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              {loading
+                ? "Đang tải…"
+                : `${documents.length} văn bản, ${
+                    documents.filter((d) => d.hasFile).length
+                  } có file Word`}
+            </p>
           </div>
         </div>
 
         <button
           type="button"
           onClick={handleCreate}
-          className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
+          className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
         >
           <Plus size={19} />
           Tạo văn bản
         </button>
       </div>
 
-      {/* =====================================================
-          ERROR
-          ===================================================== */}
-
       {error && (
-        <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
+        <div
+          role="alert"
+          className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          <span>{error}</span>
+          <button type="button" onClick={() => setError("")} title="Đóng">
+            <X size={17} />
+          </button>
         </div>
       )}
 
-      {/* =====================================================
-          SOẠN THẢO VĂN BẢN BẰNG AI
-          ===================================================== */}
-
+      {/* ===================== SOẠN THẢO BẰNG AI ===================== */}
       <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        {/* Tiêu đề */}
-        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-100 text-xl">
-              ✨
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white">
+              <Sparkles size={22} />
             </div>
 
             <div>
               <h2 className="text-lg font-bold text-slate-800">
                 Soạn thảo văn bản bằng AI
               </h2>
-
               <p className="mt-1 text-sm text-slate-500">
-                Làm theo 3 bước: chọn mẫu, (tùy chọn) điền trường, mô tả yêu
-                cầu.
+                Chọn mẫu, điền thông tin đã biết, rồi mô tả yêu cầu.
               </p>
             </div>
           </div>
@@ -999,204 +875,264 @@ function Documents() {
             type="button"
             onClick={handleResetAI}
             disabled={isBusy || (!aiPrompt && !aiContent && !hasFieldValues)}
-            className="self-start rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto"
+            className="inline-flex items-center gap-1.5 self-start rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto"
           >
+            <RotateCcw size={14} />
             Làm lại từ đầu
           </button>
         </div>
 
-        {/* BƯỚC 1: loại văn bản + mẫu */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div>
-            <label
-              htmlFor="ai-document-type"
-              className="mb-2 flex items-center text-sm font-medium text-slate-700"
-            >
-              <StepBadge n={1} />
-              Loại văn bản
-            </label>
+        {/* ---------- BƯỚC 1 ---------- */}
+        <Step
+          n={1}
+          title="Chọn loại văn bản và mẫu"
+          hint="Danh sách mẫu thay đổi theo loại văn bản."
+        >
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label
+                htmlFor="ai-document-type"
+                className="mb-1.5 block text-xs font-medium text-slate-600"
+              >
+                Loại văn bản
+              </label>
 
-            <select
-              id="ai-document-type"
-              value={aiDocumentType}
-              onChange={(event) => {
-                const newDocumentType = event.target.value;
+              <select
+                id="ai-document-type"
+                value={aiDocumentType}
+                onChange={(event) => {
+                  const newDocumentType = event.target.value;
 
-                setAiDocumentType(newDocumentType);
+                  setAiDocumentType(newDocumentType);
 
-                if (aiTemplateId !== null) {
-                  const currentTemplate = templates.find(
-                    (template) => template.documentTemplateId === aiTemplateId,
-                  );
+                  if (aiTemplateId !== null) {
+                    const currentTemplate = templates.find(
+                      (template) =>
+                        template.documentTemplateId === aiTemplateId,
+                    );
 
-                  if (!currentTemplate) {
-                    setAiTemplateId(null);
-                    clearTemplateFields();
-                  } else if (newDocumentType === "Khác") {
-                    const isOtherTemplate = !documentTypes
-                      .filter((type) => type !== "Khác")
-                      .includes(currentTemplate.documentType);
+                    if (!currentTemplate) {
+                      setAiTemplateId(null);
+                      clearTemplateFields();
+                    } else if (newDocumentType === "Khác") {
+                      const isOtherTemplate = !documentTypes
+                        .filter((type) => type !== "Khác")
+                        .includes(currentTemplate.documentType);
 
-                    if (!isOtherTemplate) {
+                      if (!isOtherTemplate) {
+                        setAiTemplateId(null);
+                        clearTemplateFields();
+                      }
+                    } else if (
+                      currentTemplate.documentType !== newDocumentType
+                    ) {
                       setAiTemplateId(null);
                       clearTemplateFields();
                     }
-                  } else if (currentTemplate.documentType !== newDocumentType) {
-                    setAiTemplateId(null);
-                    clearTemplateFields();
                   }
+                }}
+                disabled={isBusy}
+                className={inputClass}
+              >
+                {documentTypes.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="ai-template-id"
+                className="mb-1.5 block text-xs font-medium text-slate-600"
+              >
+                Mẫu văn bản
+              </label>
+
+              <select
+                id="ai-template-id"
+                value={aiTemplateId === null ? "" : aiTemplateId}
+                onChange={(event) =>
+                  void handleSelectTemplate(event.target.value)
                 }
-              }}
-              disabled={isBusy}
-              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
-            >
-              {documentTypes.map((type) => (
-                <option key={type} value={type}>
-                  {type}
+                disabled={isBusy || templatesLoading}
+                className={inputClass}
+              >
+                <option value="">
+                  {templatesLoading
+                    ? "Đang tải mẫu văn bản..."
+                    : filteredTemplates.length === 0
+                      ? "Chưa có mẫu cho loại văn bản này"
+                      : "Chọn mẫu văn bản"}
                 </option>
-              ))}
-            </select>
+
+                {filteredTemplates.map((template) => (
+                  <option
+                    key={template.documentTemplateId}
+                    value={template.documentTemplateId}
+                  >
+                    {template.templateName}
+                  </option>
+                ))}
+              </select>
+
+              {!templatesLoading && filteredTemplates.length === 0 && (
+                <p className="mt-1.5 text-xs text-amber-600">
+                  Loại này chưa có mẫu. Nhờ quản trị viên thêm ở mục "Mẫu văn
+                  bản", hoặc chọn loại khác.
+                </p>
+              )}
+            </div>
           </div>
+        </Step>
 
-          <div>
-            <label
-              htmlFor="ai-template-id"
-              className="mb-2 flex items-center text-sm font-medium text-slate-700"
-            >
-              <StepBadge n={1} />
-              Mẫu văn bản
-            </label>
-
-            <select
-              id="ai-template-id"
-              value={aiTemplateId === null ? "" : aiTemplateId}
-              onChange={(event) =>
-                void handleSelectTemplate(event.target.value)
-              }
-              disabled={isBusy || templatesLoading}
-              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
-            >
-              <option value="">
-                {templatesLoading
-                  ? "Đang tải mẫu văn bản..."
-                  : filteredTemplates.length === 0
-                    ? "Chưa có mẫu cho loại văn bản này"
-                    : "Chọn mẫu văn bản"}
-              </option>
-
-              {filteredTemplates.map((template) => (
-                <option
-                  key={template.documentTemplateId}
-                  value={template.documentTemplateId}
-                >
-                  {template.templateName}
-                </option>
-              ))}
-            </select>
-
-            {!templatesLoading && filteredTemplates.length === 0 && (
-              <p className="mt-1 text-xs text-amber-600">
-                Chưa có mẫu nào cho loại này. Nhờ quản trị viên thêm mẫu ở mục
-                "Mẫu văn bản", hoặc chọn loại khác.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* BƯỚC 2: các trường trong mẫu */}
-        {aiTemplateId !== null && (
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <h3 className="flex items-center text-sm font-semibold text-slate-800">
-              <StepBadge n={2} />
-              Thông tin các trường trong mẫu
-              <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                Không bắt buộc
-              </span>
-            </h3>
-
-            <p className="mt-1 text-xs text-slate-500">
-              Biết thông tin nào thì điền vào đó. Trường để trống sẽ do AI tự
-              điền dựa trên yêu cầu ở bước 3.
+        {/* ---------- BƯỚC 2 (thu gọn / mở rộng được) ---------- */}
+        <Step
+          n={2}
+          title="Điền các trường trong mẫu"
+          hint={
+            aiTemplateId === null
+              ? "Chọn mẫu ở bước 1 để xem các trường."
+              : "Không bắt buộc. Trường để trống sẽ do AI điền."
+          }
+          right={
+            aiTemplateId !== null &&
+            templateFields.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setFieldsOpen((open) => !open)}
+                aria-expanded={fieldsOpen}
+                aria-controls="template-fields-panel"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                <span className="text-slate-400">
+                  {filledCount}/{templateFields.length} đã điền
+                </span>
+                {fieldsOpen ? "Thu gọn" : "Mở rộng"}
+                <ChevronDown
+                  size={15}
+                  className={`transition-transform duration-300 motion-reduce:transition-none ${
+                    fieldsOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            )
+          }
+        >
+          {aiTemplateId === null ? (
+            <p className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-400">
+              Chưa chọn mẫu.
             </p>
+          ) : fieldsLoading ? (
+            <p className="flex items-center gap-2 text-sm text-slate-500">
+              <LoaderCircle size={16} className="animate-spin text-blue-600" />
+              Đang đọc mẫu Word...
+            </p>
+          ) : templateFields.length === 0 ? (
+            <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500">
+              Mẫu này không có vùng nào cần điền.
+            </p>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-slate-50">
+              {/* Thanh tiến độ luôn hiện, kể cả khi đã thu gọn */}
+              <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <div className="h-1.5 min-w-24 flex-1 overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-blue-600 transition-all duration-300 motion-reduce:transition-none"
+                    style={{
+                      width: `${(filledCount / templateFields.length) * 100}%`,
+                    }}
+                  />
+                </div>
 
-            {fieldsLoading ? (
-              <p className="mt-3 text-sm text-slate-500">
-                Đang đọc mẫu Word...
-              </p>
-            ) : templateFields.length === 0 ? (
-              <p className="mt-3 text-sm text-slate-500">
-                Mẫu này không có vùng nào cần điền.
-              </p>
-            ) : (
-              <>
                 <button
                   type="button"
                   onClick={() => void handleFillFields()}
                   disabled={isBusy || !hasPrompt}
-                  className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  title={
+                    hasPrompt
+                      ? "AI điền các trường đang trống"
+                      : "Nhập yêu cầu ở bước 3 trước"
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {isFilling
-                    ? "AI đang điền..."
-                    : "✨ AI điền các trường trống"}
+                  {isFilling ? (
+                    <LoaderCircle size={14} className="animate-spin" />
+                  ) : (
+                    <Sparkles size={14} />
+                  )}
+                  {isFilling ? "AI đang điền..." : "AI điền trường trống"}
                 </button>
+              </div>
 
-                {!hasPrompt && (
-                  <p className="mt-1 text-xs text-slate-500">
-                    Nhập yêu cầu ở bước 3 trước để AI có thông tin điền.
-                  </p>
-                )}
-
-                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-                  {templateFields.map((field, index) => (
-                    <div key={field.fieldId}>
-                      <label
-                        htmlFor={`field-${field.fieldId}`}
-                        className="mb-1 block text-xs font-medium text-slate-600"
-                      >
-                        Trường {index + 1}
-                      </label>
-
-                      <p className="mb-1 text-xs italic text-slate-400">
-                        {field.context}
+              <div id="template-fields-panel">
+                <Collapse open={fieldsOpen}>
+                  <div className="border-t border-slate-200 p-4">
+                    {!hasPrompt && (
+                      <p className="mb-3 text-xs text-slate-500">
+                        Nhập yêu cầu ở bước 3 để dùng nút "AI điền trường
+                        trống".
                       </p>
+                    )}
 
-                      <input
-                        id={`field-${field.fieldId}`}
-                        type="text"
-                        value={fieldValues[field.fieldId] ?? ""}
-                        onChange={(event) =>
-                          setFieldValues((current) => ({
-                            ...current,
-                            [field.fieldId]: event.target.value,
-                          }))
-                        }
-                        disabled={isBusy}
-                        placeholder="Để trống để AI điền"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
-                      />
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      {templateFields.map((field, index) => {
+                        const filled = !!fieldValues[field.fieldId]?.trim();
+
+                        return (
+                          <div key={field.fieldId}>
+                            <label
+                              htmlFor={`field-${field.fieldId}`}
+                              className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-600"
+                            >
+                              Trường {index + 1}
+                              {filled && (
+                                <Check size={13} className="text-green-600" />
+                              )}
+                            </label>
+
+                            <p className="mb-1.5 line-clamp-2 text-xs italic text-slate-400">
+                              {field.context}
+                            </p>
+
+                            <input
+                              id={`field-${field.fieldId}`}
+                              type="text"
+                              value={fieldValues[field.fieldId] ?? ""}
+                              onChange={(event) =>
+                                setFieldValues((current) => ({
+                                  ...current,
+                                  [field.fieldId]: event.target.value,
+                                }))
+                              }
+                              disabled={isBusy}
+                              placeholder="Để trống để AI điền"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-        )}
+                  </div>
+                </Collapse>
+              </div>
+            </div>
+          )}
+        </Step>
 
-        {/* BƯỚC 3: yêu cầu soạn thảo */}
-        <div className="mt-4">
-          <label
-            htmlFor="ai-prompt"
-            className="mb-2 flex items-center text-sm font-medium text-slate-700"
-          >
-            <StepBadge n={3} />
-            Yêu cầu soạn thảo
-          </label>
-
-          {/* Chip gợi ý nội dung cần nêu */}
+        {/* ---------- BƯỚC 3 ---------- */}
+        <Step
+          n={3}
+          title="Mô tả yêu cầu soạn thảo"
+          hint={
+            templateFields.length > 0
+              ? `Mẫu có ${templateFields.length} trường: chỉ cần mô tả bối cảnh chung.`
+              : "Nêu mục đích, thời gian, đối tượng và nội dung chính."
+          }
+        >
           <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-500">
-              Nên nêu rõ (bấm để chèn):
-            </span>
+            <span className="text-xs text-slate-500">Bấm để chèn gợi ý:</span>
 
             {guide.hints.map((hint) => {
               const used = aiPrompt.includes(`${hint}:`);
@@ -1207,13 +1143,13 @@ function Documents() {
                   type="button"
                   onClick={() => appendHint(hint)}
                   disabled={isBusy}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition disabled:opacity-50 ${
+                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium disabled:opacity-50 ${
                     used
                       ? "bg-green-50 text-green-700 hover:bg-green-100"
                       : "bg-blue-50 text-blue-700 hover:bg-blue-100"
                   }`}
                 >
-                  {used ? "✓ " : "+ "}
+                  {used ? <Check size={12} /> : <Plus size={12} />}
                   {hint}
                 </button>
               );
@@ -1227,7 +1163,7 @@ function Documents() {
             disabled={isBusy}
             rows={6}
             placeholder={`Ví dụ: ${guide.example}`}
-            className="w-full resize-y rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
+            className="w-full resize-y rounded-xl border border-slate-300 px-4 py-3 text-sm leading-6 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
           />
 
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
@@ -1240,12 +1176,9 @@ function Documents() {
               Dùng ví dụ mẫu cho "{aiDocumentType}"
             </button>
 
-            {templateFields.length > 0 && (
-              <p className="text-xs text-slate-500">
-                Mẫu có {templateFields.length} trường: chỉ cần mô tả bối cảnh
-                chung, AI sẽ tự điền các trường để trống.
-              </p>
-            )}
+            <span className="text-xs text-slate-400">
+              {aiPrompt.trim().length} ký tự
+            </span>
           </div>
 
           {hasPrompt && aiPrompt.trim().length < 30 && (
@@ -1254,71 +1187,85 @@ function Documents() {
               chính để AI soạn chính xác hơn.
             </p>
           )}
-        </div>
+        </Step>
 
-        {/* Thông báo lỗi */}
-        {aiError && (
-          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {aiError}
-          </div>
-        )}
-
-        {wordError && (
-          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {wordError}
-          </div>
-        )}
-
-        {/* Thông báo đang xử lý */}
-        {isBusy && (
-          <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-700">
-            AI đang soạn, có thể mất 10–30 giây. Vui lòng không đóng trang.
-          </div>
-        )}
-
-        {/* BƯỚC 4: hai nút tạo */}
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <button
-              type="button"
-              onClick={() => void handleGenerateAI()}
-              disabled={isBusy || !canGenerateText}
-              className="w-full rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+        {/* ---------- BƯỚC 4 ---------- */}
+        <Step n={4} title="Tạo văn bản" last>
+          {aiError && (
+            <div
+              role="alert"
+              className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
             >
-              {isGeneratingAI
-                ? "Đang tạo văn bản..."
-                : "✨ Tạo nội dung bằng AI"}
-            </button>
+              {aiError}
+            </div>
+          )}
 
-            <p className="mt-1 text-xs text-slate-500">
-              {textHelp ||
-                "Xem trước nội dung dạng văn bản, có thể chỉnh sửa và lưu."}
-            </p>
-          </div>
-
-          <div>
-            <button
-              type="button"
-              onClick={() => void handleGenerateAIWord()}
-              disabled={isBusy || !canExportWord}
-              className="w-full rounded-xl bg-green-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+          {wordError && (
+            <div
+              role="alert"
+              className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
             >
-              {isGeneratingWord
-                ? "Đang tạo file Word..."
-                : "📄 AI soạn & xuất Word"}
-            </button>
+              {wordError}
+            </div>
+          )}
 
-            <p className="mt-1 text-xs text-slate-500">
-              {wordHelp || "Điền thẳng vào mẫu .docx và tải file về máy."}
-            </p>
+          {isBusy && (
+            <div
+              role="status"
+              className="mb-3 flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-700"
+            >
+              <LoaderCircle size={16} className="animate-spin" />
+              AI đang soạn, có thể mất 10–30 giây. Vui lòng không đóng trang.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <button
+                type="button"
+                onClick={() => void handleGenerateAI()}
+                disabled={isBusy || !canGenerateText}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isGeneratingAI ? (
+                  <LoaderCircle size={17} className="animate-spin" />
+                ) : (
+                  <Sparkles size={17} />
+                )}
+                {isGeneratingAI ? "Đang tạo văn bản..." : "Tạo nội dung"}
+              </button>
+
+              <p className="mt-1.5 text-xs text-slate-500">
+                {textHelp || "Xem trước dạng văn bản, chỉnh sửa rồi lưu."}
+              </p>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={() => void handleGenerateAIWord()}
+                disabled={isBusy || !canExportWord}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-green-600 bg-green-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isGeneratingWord ? (
+                  <LoaderCircle size={17} className="animate-spin" />
+                ) : (
+                  <FileType2 size={17} />
+                )}
+                {isGeneratingWord
+                  ? "Đang tạo file Word..."
+                  : "Soạn và xuất Word"}
+              </button>
+
+              <p className="mt-1.5 text-xs text-slate-500">
+                {wordHelp || "Điền thẳng vào mẫu .docx và tải file về máy."}
+              </p>
+            </div>
           </div>
-        </div>
+        </Step>
       </section>
 
-      {/* =====================================================
-          KẾT QUẢ AI
-          ===================================================== */}
-
+      {/* ===================== KẾT QUẢ AI ===================== */}
       {aiContent && (
         <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="mb-4 flex flex-col justify-between gap-3 md:flex-row md:items-center">
@@ -1326,10 +1273,9 @@ function Documents() {
               <h2 className="text-lg font-bold text-slate-800">
                 Nội dung do AI tạo
               </h2>
-
               <p className="mt-1 text-sm text-slate-500">
-                Hãy kiểm tra và chỉnh sửa nội dung trước khi sử dụng. AI có thể
-                sai sót hoặc để trống thông tin còn thiếu.
+                {aiWordCount} từ. Hãy kiểm tra và chỉnh sửa trước khi dùng, AI
+                có thể sai sót hoặc để trống thông tin còn thiếu.
               </p>
             </div>
 
@@ -1352,25 +1298,27 @@ function Documents() {
                       ),
                   })
                 }
-                className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 transition hover:bg-blue-100"
+                className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
               >
                 <Sparkles size={16} />
                 Tóm tắt ý chính
               </button>
+
               <button
                 type="button"
                 onClick={() => void handleCopyAI()}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
-                {copied ? "✓ Đã sao chép" : "Sao chép"}
+                {copied ? <Check size={16} /> : <Copy size={16} />}
+                {copied ? "Đã sao chép" : "Sao chép"}
               </button>
 
               <button
                 type="button"
                 onClick={handleSaveAiContent}
-                className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
+                className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
               >
-                Lưu vào danh sách văn bản
+                Lưu vào danh sách
               </button>
             </div>
           </div>
@@ -1379,179 +1327,202 @@ function Documents() {
             value={aiContent}
             onChange={(event) => setAiContent(event.target.value)}
             rows={20}
-            className="w-full resize-y rounded-xl border border-slate-300 px-4 py-3 font-mono text-sm leading-6 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            className="w-full resize-y rounded-xl border border-slate-300 bg-slate-50 px-5 py-4 font-mono text-sm leading-7 outline-none focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100"
           />
         </section>
       )}
 
-      {/* =====================================================
-          SEARCH + FILTER
-          ===================================================== */}
+      {/* ===================== DANH SÁCH ===================== */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="space-y-4 border-b border-slate-200 p-5">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <h2 className="font-semibold text-slate-800">
+                Danh sách văn bản
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {filteredDocuments.length} văn bản
+                {(searchText || filterType) && " phù hợp bộ lọc"}
+              </p>
+            </div>
 
-      <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="grid gap-4 md:grid-cols-[1fr_220px]">
-          {/* Tìm kiếm */}
-          <div className="relative">
-            <Search
-              size={18}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-            />
+            <div className="relative w-full md:w-80">
+              <Search
+                size={18}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
 
-            <input
-              type="text"
-              value={searchText}
-              onChange={(event) => setSearchText(event.target.value)}
-              placeholder="Tìm kiếm theo tiêu đề văn bản..."
-              className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
+              <input
+                type="text"
+                value={searchText}
+                onChange={(event) => setSearchText(event.target.value)}
+                placeholder="Tìm theo tiêu đề..."
+                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-9 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+
+              {searchText && (
+                <button
+                  type="button"
+                  onClick={() => setSearchText("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  title="Xóa từ khóa"
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Lọc loại văn bản */}
-          <select
-            value={filterType}
-            onChange={(event) => setFilterType(event.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-          >
-            <option value="">Tất cả loại văn bản</option>
+          {/* Chip lọc theo loại, có số lượng */}
+          <div className="flex flex-wrap gap-2">
+            {[
+              { value: "", label: "Tất cả", count: documents.length },
+              ...documentTypes.map((type) => ({
+                value: type,
+                label: type,
+                count: typeCounts[type] ?? 0,
+              })),
+            ].map((chip) => {
+              const active = filterType === chip.value;
 
-            {documentTypes.map((type) => (
-              <option key={type} value={type}>
-                {type}
-              </option>
-            ))}
-          </select>
+              return (
+                <button
+                  key={chip.value || "all"}
+                  type="button"
+                  onClick={() => setFilterType(chip.value)}
+                  aria-pressed={active}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium ${
+                    active
+                      ? "border-blue-600 bg-blue-600 text-white"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {chip.label}
+                  <span className={active ? "text-blue-100" : "text-slate-400"}>
+                    {chip.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </section>
-
-      {/* =====================================================
-          DOCUMENT TABLE
-          ===================================================== */}
-
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-200 px-5 py-4">
-          <h2 className="font-semibold text-slate-800">Danh sách văn bản</h2>
-
-          <p className="mt-1 text-sm text-slate-500">
-            {filteredDocuments.length} văn bản
-          </p>
-        </div>
-
-        {/* ===================================================
-            LOADING
-            =================================================== */}
 
         {loading ? (
-          <div className="flex items-center justify-center px-5 py-16 text-sm text-slate-500">
+          <div className="flex items-center justify-center gap-2 px-5 py-16 text-sm text-slate-500">
+            <LoaderCircle size={20} className="animate-spin text-blue-600" />
             Đang tải danh sách văn bản...
           </div>
         ) : filteredDocuments.length === 0 ? (
-          /* =================================================
-             EMPTY
-             ================================================= */
-
           <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
             <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-400">
               <FileText size={26} />
             </div>
 
-            <h3 className="font-semibold text-slate-700">Chưa có văn bản</h3>
+            <h3 className="font-semibold text-slate-700">
+              {documents.length === 0
+                ? "Chưa có văn bản nào"
+                : "Không tìm thấy văn bản phù hợp"}
+            </h3>
 
             <p className="mt-1 text-sm text-slate-500">
-              Hãy tạo văn bản đầu tiên để bắt đầu.
+              {documents.length === 0
+                ? "Soạn bằng AI ở trên hoặc tạo thủ công."
+                : "Thử đổi từ khóa hoặc bỏ lọc loại văn bản."}
             </p>
 
-            <button
-              type="button"
-              onClick={handleCreate}
-              className="mt-4 flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-            >
-              <Plus size={17} />
-              Tạo văn bản
-            </button>
+            {documents.length === 0 ? (
+              <button
+                type="button"
+                onClick={handleCreate}
+                className="mt-4 flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+              >
+                <Plus size={17} />
+                Tạo văn bản
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchText("");
+                  setFilterType("");
+                }}
+                className="mt-4 rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Xóa bộ lọc
+              </button>
+            )}
           </div>
         ) : (
-          /* =================================================
-             TABLE
-             ================================================= */
-
           <div className="overflow-x-auto">
             <table className="w-full min-w-[800px] text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
                   <th className="px-5 py-3 font-medium">Tiêu đề</th>
-
                   <th className="px-5 py-3 font-medium">Loại</th>
-
                   <th className="px-5 py-3 font-medium">Ngày tạo</th>
-
                   <th className="px-5 py-3 font-medium">Cập nhật</th>
-
                   <th className="px-5 py-3 text-right font-medium">Thao tác</th>
                 </tr>
               </thead>
 
               <tbody>
-                {filteredDocuments.map((document) => (
+                {filteredDocuments.map((item) => (
                   <tr
-                    key={document.documentId}
+                    key={item.documentId}
                     className="border-b border-slate-100 last:border-0 hover:bg-slate-50"
                   >
-                    {/* Tiêu đề */}
-                    <td className="px-5 py-4">
+                    <td className="max-w-md px-5 py-4">
                       <div className="flex items-center gap-3">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
                           <FileText size={18} />
                         </div>
 
-                        <div>
-                          <p className="font-medium text-slate-700">
-                            {document.title}
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-2 font-medium text-slate-700">
+                            <span className="truncate">{item.title}</span>
+                            {item.hasFile && (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-green-50 px-1.5 py-0.5 text-[11px] font-medium text-green-700">
+                                <FileType2 size={11} />
+                                Word
+                              </span>
+                            )}
                           </p>
 
-                          <p className="mt-1 text-xs text-slate-400">
-                            ID: {document.documentId}
+                          <p className="mt-1 truncate text-xs text-slate-400">
+                            {preview(item.content)}
                           </p>
                         </div>
                       </div>
                     </td>
 
-                    {/* Loại */}
                     <td className="px-5 py-4">
-                      <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
-                        {document.documentType}
-                      </span>
+                      <TypeBadge type={item.documentType} />
                     </td>
 
-                    {/* Ngày tạo */}
                     <td className="px-5 py-4 text-slate-500">
-                      {formatDate(document.createdAt)}
+                      {formatDate(item.createdAt)}
                     </td>
 
-                    {/* Ngày cập nhật */}
                     <td className="px-5 py-4 text-slate-500">
-                      {document.updatedAt
-                        ? formatDate(document.updatedAt)
-                        : "—"}
+                      {item.updatedAt ? formatDate(item.updatedAt) : "—"}
                     </td>
 
-                    {/* Thao tác */}
                     <td className="px-5 py-4">
-                      <div className="flex justify-end gap-2">
+                      <div className="flex justify-end gap-1">
                         <button
                           type="button"
                           onClick={() =>
                             setSummaryTarget({
-                              title: document.title,
-                              load: () =>
-                                summarizeDocument(document.documentId),
+                              title: item.title,
+                              load: () => summarizeDocument(item.documentId),
                               ask: (question) =>
-                                askDocument(document.documentId, question),
+                                askDocument(item.documentId, question),
                             })
                           }
-                          disabled={!document.content?.trim()}
+                          disabled={!item.content?.trim()}
                           className="rounded-lg p-2 text-slate-500 hover:bg-blue-50 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-30"
                           title={
-                            document.content?.trim()
+                            item.content?.trim()
                               ? "Tóm tắt ý chính"
                               : "Văn bản chưa có nội dung"
                           }
@@ -1562,13 +1533,9 @@ function Documents() {
                         <button
                           type="button"
                           onClick={() =>
-                            navigate(
-                              `/reports?documentId=${document.documentId}`,
-                            )
+                            navigate(`/reports?documentId=${item.documentId}`)
                           }
-                          disabled={
-                            !document.content?.trim() && !document.hasFile
-                          }
+                          disabled={!item.content?.trim() && !item.hasFile}
                           className="rounded-lg p-2 text-slate-500 hover:bg-blue-50 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-30"
                           title="Tạo PowerPoint"
                         >
@@ -1577,17 +1544,17 @@ function Documents() {
 
                         <button
                           type="button"
-                          onClick={() => handleEdit(document)}
+                          onClick={() => handleEdit(item)}
                           className="rounded-lg p-2 text-slate-500 hover:bg-blue-50 hover:text-blue-600"
                           title="Sửa văn bản"
                         >
                           <Pencil size={17} />
                         </button>
 
-                        {document.hasFile && (
+                        {item.hasFile && (
                           <button
                             type="button"
-                            onClick={() => void handleDownloadFile(document)}
+                            onClick={() => void handleDownloadFile(item)}
                             className="rounded-lg p-2 text-slate-500 hover:bg-green-50 hover:text-green-600"
                             title="Tải file Word"
                           >
@@ -1597,7 +1564,7 @@ function Documents() {
 
                         <button
                           type="button"
-                          onClick={() => handleDelete(document)}
+                          onClick={() => void handleDelete(item)}
                           className="rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-red-600"
                           title="Xóa văn bản"
                         >
@@ -1613,23 +1580,15 @@ function Documents() {
         )}
       </section>
 
-      {/* =====================================================
-          CREATE / EDIT MODAL
-          ===================================================== */}
-
+      {/* ===================== MODAL TẠO / SỬA ===================== */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4">
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
-            {/* =================================================
-                MODAL HEADER
-                ================================================= */}
-
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
               <div>
                 <h2 className="text-lg font-semibold text-slate-800">
                   {editingId === null ? "Tạo văn bản" : "Chỉnh sửa văn bản"}
                 </h2>
-
                 <p className="mt-1 text-sm text-slate-500">
                   Nhập thông tin văn bản.
                 </p>
@@ -1645,12 +1604,16 @@ function Documents() {
               </button>
             </div>
 
-            {/* =================================================
-                MODAL FORM
-                ================================================= */}
-
             <form onSubmit={handleSubmit} className="space-y-5 p-6">
-              {/* Tiêu đề */}
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+                >
+                  {error}
+                </div>
+              )}
+
               <div>
                 <label
                   htmlFor="document-title"
@@ -1664,18 +1627,14 @@ function Documents() {
                   type="text"
                   value={form.title}
                   onChange={(event) =>
-                    setForm({
-                      ...form,
-                      title: event.target.value,
-                    })
+                    setForm({ ...form, title: event.target.value })
                   }
                   placeholder="Nhập tiêu đề văn bản"
                   disabled={saving}
-                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
+                  className={inputClass}
                 />
               </div>
 
-              {/* Loại văn bản */}
               <div>
                 <label
                   htmlFor="document-type"
@@ -1688,13 +1647,10 @@ function Documents() {
                   id="document-type"
                   value={form.documentType}
                   onChange={(event) =>
-                    setForm({
-                      ...form,
-                      documentType: event.target.value,
-                    })
+                    setForm({ ...form, documentType: event.target.value })
                   }
                   disabled={saving}
-                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
+                  className={inputClass}
                 >
                   {documentTypes.map((type) => (
                     <option key={type} value={type}>
@@ -1704,7 +1660,6 @@ function Documents() {
                 </select>
               </div>
 
-              {/* Nội dung */}
               <div>
                 <label
                   htmlFor="document-content"
@@ -1717,21 +1672,14 @@ function Documents() {
                   id="document-content"
                   value={form.content}
                   onChange={(event) =>
-                    setForm({
-                      ...form,
-                      content: event.target.value,
-                    })
+                    setForm({ ...form, content: event.target.value })
                   }
                   placeholder="Nhập nội dung văn bản..."
                   rows={10}
                   disabled={saving}
-                  className="w-full resize-y rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
+                  className={`${inputClass} resize-y leading-6`}
                 />
               </div>
-
-              {/* =================================================
-                  MODAL BUTTONS
-                  ================================================= */}
 
               <div className="flex justify-end gap-3 border-t border-slate-200 pt-5">
                 <button
@@ -1746,8 +1694,11 @@ function Documents() {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
+                  {saving && (
+                    <LoaderCircle size={16} className="animate-spin" />
+                  )}
                   {saving
                     ? "Đang lưu..."
                     : editingId === null
@@ -1759,6 +1710,7 @@ function Documents() {
           </div>
         </div>
       )}
+
       {summaryTarget && (
         <SummaryModal
           title={summaryTarget.title}
