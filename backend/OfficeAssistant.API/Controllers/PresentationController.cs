@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using OfficeAssistant.API.Data;
 using OfficeAssistant.API.Services.AI;
 using OfficeAssistant.API.Services.Files;
+using DocumentFormat.OpenXml.Packaging;
 
 namespace OfficeAssistant.API.Controllers;
 
@@ -93,6 +94,67 @@ public sealed class PresentationController : ControllerBase
             _logger.LogError(ex, "Lỗi khi AI lập dàn ý slide.");
             return StatusCode(500, new { message = "Không thể tạo dàn ý bài thuyết trình." });
         }
+    }
+
+    // POST api/Presentation/extract-text  (form-data: file)
+    // Chỉ đọc chữ từ file, KHÔNG gọi AI (không tốn quota).
+    [HttpPost("extract-text")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<IActionResult> ExtractText(
+        [FromForm] IFormFile file, CancellationToken cancellationToken)
+    {
+        if (file == null || file.Length == 0)
+            return BadRequest(new { message = "Vui lòng chọn file." });
+
+        if (file.Length > 10 * 1024 * 1024)
+            return BadRequest(new { message = "File không được vượt quá 10 MB." });
+
+        if (!LocalFileSearchService.IsSummarizable(file.FileName))
+            return BadRequest(new
+            {
+                message = "Hiện chỉ hỗ trợ file .docx, .pdf, .txt, .md, .csv."
+            });
+
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        var temp = Path.Combine(Path.GetTempPath(), $"ppt_{Guid.NewGuid():N}{ext}");
+        string text;
+
+        try
+        {
+            await using (var fs = new FileStream(temp, FileMode.Create))
+            {
+                await file.CopyToAsync(fs, cancellationToken);
+            }
+
+            text = await Task.Run(() => _files.ExtractText(temp), cancellationToken);
+        }
+        catch (Exception ex) when (
+            ex is IOException or InvalidDataException or OpenXmlPackageException)
+        {
+            _logger.LogWarning(ex, "Không đọc được file upload.");
+            return BadRequest(new
+            {
+                message = "Không đọc được file. File có thể bị lỗi hoặc đặt mật khẩu."
+            });
+        }
+        finally
+        {
+            try { System.IO.File.Delete(temp); } catch { }
+        }
+
+        text = text.Trim();
+
+        if (text.Length < MinChars)
+            return BadRequest(new
+            {
+                message = "Nội dung quá ngắn hoặc trống. PDF dạng ảnh scan thì chưa đọc được chữ."
+            });
+
+        return Ok(new
+        {
+            fileName = file.FileName,
+            text = text.Length > MaxChars ? text[..MaxChars] : text
+        });
     }
 
     // Chỉ đọc file nằm trong Storage/Generated (chống ../).

@@ -110,3 +110,17 @@ export async function downloadPptx(
 
   await pptx.writeFile({ fileName });
 }
+
+export async function extractFileText(
+  file: File,
+): Promise<{ fileName: string; text: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const response = await api.post<{ fileName: string; text: string }>(
+    "/Presentation/extract-text",
+    formData,
+  );
+
+  return response.data;
+}

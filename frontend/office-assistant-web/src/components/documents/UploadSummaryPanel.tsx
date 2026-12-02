@@ -99,7 +99,7 @@ export default function UploadSummaryPanel({ onSaved, onPickSource }: Props) {
           {/* ĐỔI: tiêu đề */}
           <h2 className="text-lg font-bold text-slate-800">Tóm tắt file</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Tải file lên → AI tóm tắt → xuất Word hoặc chọn làm nguồn cho PPT.
+            Tải file lên → AI tóm tắt → xuất Word.
           </p>
         </div>
       </div>
@@ -182,7 +182,6 @@ export default function UploadSummaryPanel({ onSaved, onPickSource }: Props) {
               Xuất Word tóm tắt
             </button>
 
-            {/* ĐỔI: setPpt(...) -> onPickSource(...) */}
             <button
               type="button"
               onClick={() =>
@@ -195,19 +194,7 @@ export default function UploadSummaryPanel({ onSaved, onPickSource }: Props) {
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
             >
               <Presentation size={16} />
-              Dùng bản tóm tắt làm nguồn PPT
-            </button>
-
-            {/* ĐỔI: setPpt(...) -> onPickSource(...) */}
-            <button
-              type="button"
-              onClick={() =>
-                onPickSource({ title: baseName, content: result.text })
-              }
-              className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
-            >
-              <Presentation size={16} />
-              Dùng nội dung gốc làm nguồn PPT
+              Tạo PowerPoint từ bản tóm tắt
             </button>
           </div>
         </div>

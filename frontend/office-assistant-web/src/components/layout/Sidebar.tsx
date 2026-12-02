@@ -87,7 +87,7 @@ function Sidebar({ sidebarOpen }: SidebarProps) {
         <SidebarItem
           to="/reports"
           icon={<Presentation size={20} />}
-          label="Báo cáo PPT"
+          label="Tóm tắt & PPT"
           collapsed={!sidebarOpen}
         />
 
